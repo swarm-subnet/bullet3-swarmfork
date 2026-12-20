@@ -28,7 +28,7 @@ SIDE = ((0, -6, 1), (0, 0, 0))
 class Scene(object):
   """A grey ground 40 m across; the pieces each test adds sit on it."""
 
-  def __init__(self):
+  def __init__(self) -> None:
     """A DIRECT client, a temporary folder and the ground."""
     p.connect(p.DIRECT)
     self.folder = tempfile.mkdtemp(prefix="thermal_")
@@ -107,7 +107,7 @@ class Scene(object):
     rgb = np.asarray(rgb, dtype=np.uint8).reshape(SIZE, SIZE, 4)[:, :, :3]
     return rgb, np.asarray(depth, dtype=np.float32).reshape(SIZE, SIZE), np.asarray(seg).reshape(SIZE, SIZE), view
 
-  def world(self, depth, view):
+  def world(self, depth: np.ndarray, view: tuple[float, ...]) -> np.ndarray:
     """World position of every pixel, from its depth and the camera."""
     inverse = np.linalg.inv(np.array(self.proj).reshape(4, 4).T @ np.array(view).reshape(4, 4).T)
     xs = (np.arange(SIZE) + 0.5) / SIZE * 2 - 1
