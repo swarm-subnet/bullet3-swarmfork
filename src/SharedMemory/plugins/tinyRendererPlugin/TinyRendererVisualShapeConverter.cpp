@@ -29,6 +29,7 @@ subject to the following restrictions:
 #include "../../../../examples/Utils/b3ResourcePath.h"
 #include "../../../TinyRenderer/TinyRenderer.h"
 #include "SwarmDaylight.h"
+#include "SwarmGround.h"
 #include "SwarmSky.h"
 #include "../../../../examples/OpenGLWindow/SimpleCamera.h"
 #include "../../../../examples/Importers/ImportMeshUtility/b3ImportMeshUtility.h"
@@ -3086,7 +3087,7 @@ void TinyRendererVisualShapeConverter::changeShapeTexture(int bodyUniqueId, int 
 }
 
 void TinyRendererVisualShapeConverter::changeThermal(int bodyUniqueId, int linkIndex, int shapeIndex, int fields, float temperature, float emissivity,
-													 int textureUniqueId, float low, float high, const float passive[/*4*/])
+													 int textureUniqueId, float low, float high, const float passive[/*4*/], const float ground[/*8*/])
 {
 	m_data->m_pictureRevision++;
 	// A heat map reads the texels the plugin keeps for a loaded texture; one handed over to a mesh has none left here.
@@ -3140,6 +3141,8 @@ void TinyRendererVisualShapeConverter::changeThermal(int bodyUniqueId, int linkI
 				thermal.m_passiveFootprint = passive[2] > 1.0f ? passive[2] : 0.f;
 				thermal.m_passiveSun = passive[3];
 			}
+			if (fields & THERMAL_FIELD_GROUND)
+				SwarmGround::prepare(ground, thermal);
 		}
 	}
 }

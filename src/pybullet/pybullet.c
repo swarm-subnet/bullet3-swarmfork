@@ -308,6 +308,34 @@ static int pybullet_internalSetVector4d(PyObject* obVec, double vector[4])
 	return 0;
 }
 
+// Reads a sequence of exactly eight numbers into vector; 0 when it is not one. As with the four-number reader, an element
+// that is not a number leaves its error set.
+static int pybullet_internalSetVector8d(PyObject* obVec, double vector[8])
+{
+	int i, len;
+	PyObject* seq;
+	if (obVec == NULL)
+		return 0;
+
+	seq = PySequence_Fast(obVec, "expected a sequence");
+	if (seq)
+	{
+		len = PySequence_Size(obVec);
+		if (len == 8)
+		{
+			for (i = 0; i < len; i++)
+			{
+				vector[i] = pybullet_internalGetFloatFromSequence(seq, i);
+			}
+			Py_DECREF(seq);
+			return 1;
+		}
+		Py_DECREF(seq);
+	}
+	PyErr_Clear();
+	return 0;
+}
+
 static int pybullet_internalGetVector3FromSequence(PyObject* seq, int index, double vec[3])
 {
 	int v = 0;
@@ -7985,20 +8013,23 @@ static PyObject* pybullet_changeVisualShape(PyObject* self, PyObject* args, PyOb
 	PyObject* specularColorObj = 0;
 	int flags = -1;
 	// ER_SWARM_THERMAL: a temperature (NaN makes the surface passive again), an emissivity, a heat map texture with
-	// the range its red byte spans (-1 removes it), and how a passive surface reads its own texture and the sun
+	// the range its red byte spans (-1 removes it), how a passive surface reads its own texture and the sun, and the
+	// ground structure a passive surface draws
 	PyObject* temperatureObj = 0;
 	PyObject* emissivityObj = 0;
 	int thermalTextureUniqueId = -2;
 	PyObject* temperatureRangeObj = 0;
 	PyObject* thermalPassiveObj = 0;
+	PyObject* thermalGroundObj = 0;
 	double temperatureRange[2] = {0, 0};
 	double thermalPassive[4] = {0, 0, 0, 0};
-	int hasTemperature, hasEmissivity, hasThermalPassive;
+	double thermalGround[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+	int hasTemperature, hasEmissivity, hasThermalPassive, hasThermalGround;
 	double temperature, emissivity;
 	b3PhysicsClientHandle sm = 0;
-	static char* kwlist[] = {"objectUniqueId", "linkIndex", "shapeIndex", "textureUniqueId", "rgbaColor", "specularColor", "flags", "physicsClientId", "temperature", "emissivity", "thermalTextureUniqueId", "temperatureRange", "thermalPassive", NULL};
-	if (!PyArg_ParseTupleAndKeywords(args, keywds, "ii|iiOOiiOOiOO", kwlist, &objectUniqueId, &jointIndex, &shapeIndex, &textureUniqueId, &rgbaColorObj, &specularColorObj, &flags, &physicsClientId,
-									 &temperatureObj, &emissivityObj, &thermalTextureUniqueId, &temperatureRangeObj, &thermalPassiveObj))
+	static char* kwlist[] = {"objectUniqueId", "linkIndex", "shapeIndex", "textureUniqueId", "rgbaColor", "specularColor", "flags", "physicsClientId", "temperature", "emissivity", "thermalTextureUniqueId", "temperatureRange", "thermalPassive", "thermalGround", NULL};
+	if (!PyArg_ParseTupleAndKeywords(args, keywds, "ii|iiOOiiOOiOOO", kwlist, &objectUniqueId, &jointIndex, &shapeIndex, &textureUniqueId, &rgbaColorObj, &specularColorObj, &flags, &physicsClientId,
+									 &temperatureObj, &emissivityObj, &thermalTextureUniqueId, &temperatureRangeObj, &thermalPassiveObj, &thermalGroundObj))
 	{
 		return NULL;
 	}
@@ -8025,6 +8056,33 @@ static PyObject* pybullet_changeVisualShape(PyObject* self, PyObject* args, PyOb
 		if (thermalPassive[2] < 0.0 || thermalPassive[2] > 4096.0)
 		{
 			PyErr_SetString(SpamError, "thermalPassive's footprint is a width in texels, from 0 to 4096.");
+			return NULL;
+		}
+	}
+	hasThermalGround = thermalGroundObj && thermalGroundObj != Py_None;
+	if (hasThermalGround && (!pybullet_internalSetVector8d(thermalGroundObj, thermalGround) || PyErr_Occurred()))
+	{
+		PyErr_Clear();
+		PyErr_SetString(SpamError, "thermalGround needs [amplitude, shade, persistence, finest, rows, spacing, direction, seed]: degrees, a share, a ratio, metres, a share, metres, degrees, an integer.");
+		return NULL;
+	}
+	if (hasThermalGround)
+	{
+		// Each number in its own range, so no pixel of the body can be given a non-finite or runaway temperature.
+		static const double low[8] = {0.0, 0.0, 0.0, 0.005, 0.0, 0.05, -1.0e6, 0.0};
+		static const double high[8] = {50.0, 1.0, 2.0, 1.0, 1.0, 50.0, 1.0e6, 4294967295.0};
+		int k;
+		for (k = 0; k < 8; k++)
+		{
+			if (!(thermalGround[k] - thermalGround[k] == 0.0) || thermalGround[k] < low[k] || thermalGround[k] > high[k])
+			{
+				PyErr_SetString(SpamError, "thermalGround takes an amplitude from 0 to 50 degrees, a shade share from 0 to 1, a persistence from 0 to 2, a finest size from 0.005 to 1 m, a row share from 0 to 1, a spacing from 0.05 to 50 m, a finite direction and a seed from 0 to 2**32 - 1.");
+				return NULL;
+			}
+		}
+		if (thermalGround[7] != (double)(unsigned int)thermalGround[7])
+		{
+			PyErr_SetString(SpamError, "thermalGround's seed is a whole number.");
 			return NULL;
 		}
 	}
@@ -8088,6 +8146,10 @@ static PyObject* pybullet_changeVisualShape(PyObject* self, PyObject* args, PyOb
 		if (hasThermalPassive)
 		{
 			b3UpdateVisualShapeThermalPassive(commandHandle, thermalPassive);
+		}
+		if (hasThermalGround)
+		{
+			b3UpdateVisualShapeThermalGround(commandHandle, thermalGround);
 		}
 
 		statusHandle = b3SubmitClientCommandAndWaitStatus(sm, commandHandle);
@@ -14103,6 +14165,8 @@ initpybullet(void)
 	PyModule_AddIntConstant(m, "ER_SWARM_THERMAL", ER_SWARM_THERMAL);
 	// Present where changeVisualShape takes thermalPassive.
 	PyModule_AddIntConstant(m, "THERMAL_FIELD_PASSIVE", THERMAL_FIELD_PASSIVE);
+	// Present where changeVisualShape takes thermalGround.
+	PyModule_AddIntConstant(m, "THERMAL_FIELD_GROUND", THERMAL_FIELD_GROUND);
 	PyModule_AddIntConstant(m, "ER_SWARM_LOW_LIGHT", ER_SWARM_LOW_LIGHT);
 	PyModule_AddIntConstant(m, "ER_SWARM_NEAR_INFRARED", ER_SWARM_NEAR_INFRARED);
 	PyModule_AddIntConstant(m, "ER_SWARM_EDGE_OUTLINE", ER_SWARM_EDGE_OUTLINE);

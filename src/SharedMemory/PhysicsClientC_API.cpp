@@ -5485,6 +5485,19 @@ B3_SHARED_API void b3UpdateVisualShapeThermalPassive(b3SharedMemoryCommandHandle
 	}
 }
 
+B3_SHARED_API void b3UpdateVisualShapeThermalGround(b3SharedMemoryCommandHandle commandHandle, const double ground[/*8*/])
+{
+	struct SharedMemoryCommand* command = (struct SharedMemoryCommand*)commandHandle;
+	b3Assert(command);
+	b3Assert(command->m_type == CMD_UPDATE_VISUAL_SHAPE);
+	if (command->m_type == CMD_UPDATE_VISUAL_SHAPE)
+	{
+		b3UpdateVisualShapeMarkThermal(command, THERMAL_FIELD_GROUND);
+		for (int i = 0; i < 8; i++)
+			command->m_updateVisualShapeDataArguments.m_thermalGround[i] = ground[i];
+	}
+}
+
 B3_SHARED_API b3SharedMemoryCommandHandle b3ApplyExternalForceCommandInit(b3PhysicsClientHandle physClient)
 {
 	PhysicsClient* cl = (PhysicsClient*)physClient;

@@ -32,6 +32,7 @@
 #include "../../../TinyRenderer/SwarmGamma.h"
 #include "SwarmDaylight.h"
 #include "SwarmFrameTeam.h"
+#include "SwarmGround.h"
 #include "SwarmLowLight.h"
 #include "SwarmSky.h"
 #include "SwarmThermal.h"
@@ -4090,10 +4091,71 @@ inline float passiveAlbedo(const HitSurface& surface, const TinyRender::Vec2f& u
 	return (0.2126f * wide[0] + 0.7152f * wide[1]) + 0.0722f * wide[2];
 }
 
+// The ground structure of a hit: at its two horizontal coordinates, whichever axis is up, seen as wide as the pixel's
+// spread at its distance and slant makes it.
+inline float groundAt(const TileJob& job, const TinyRenderThermal& thermal, const float dir[3], const float normal[3], const float point[3],
+					  float distance)
+{
+	const int upAxis = job.m_shading->m_glint.m_upAxis;
+	const int a = upAxis == 0 ? 1 : 0, b = upAxis == 2 ? 1 : 2;
+	return SwarmGround::structure(thermal, point[a], point[b], SwarmGround::footprint(job.m_pixelSpread, distance, dot3(normal, dir)));
+}
+
+// groundAt for the tile's thermal hits: eight at a time in vector lanes where the build has AVX2 and eight hits in a
+// row draw the same surface's structure, each lane groundAt's steps in the same order; `ground` is left alone where a
+// hit draws none, and `has` says which were worked out.
+void groundMany(const TileJob& job, const ShadeWait* shades, const float (*normals)[3], const float (*points)[3], int count, float* ground,
+				bool* has)
+{
+	int k = 0;
+	for (int i = 0; i < count; i++)
+		has[i] = false;
+#if defined(__AVX2__)
+	const int upAxis = job.m_shading->m_glint.m_upAxis;
+	const int a = upAxis == 0 ? 1 : 0, b = upAxis == 2 ? 1 : 2;
+	while (k + 8 <= count)
+	{
+		const TinyRenderThermal* thermal = shades[k].m_surface->m_thermal;
+		bool same = !thermal->m_heatTexels && !thermal->m_hasTemperature && thermal->m_groundAmplitude > 0.0f;
+		for (int l = 1; l < 8 && same; l++)
+			same = shades[k + l].m_surface->m_thermal == thermal;
+		if (!same)
+		{
+			k++;
+			continue;
+		}
+		SwarmGround::Lanes8 x, y, width;
+		for (int l = 0; l < 8; l++)
+		{
+			x[l] = points[k + l][a];
+			y[l] = points[k + l][b];
+			width[l] = SwarmGround::footprint(job.m_pixelSpread, shades[k + l].m_distance, dot3(normals[k + l], shades[k + l].m_dir));
+		}
+		const SwarmGround::Lanes8 s = SwarmGround::structure8(*thermal, x, y, width);
+		for (int l = 0; l < 8; l++)
+		{
+			ground[k + l] = s[l];
+			has[k + l] = true;
+		}
+		k += 8;
+	}
+#else
+	(void)job;
+	(void)shades;
+	(void)normals;
+	(void)points;
+	(void)ground;
+	(void)k;
+#endif
+}
+
 // In-band radiance leaving a hit towards the camera from its surface, read up to its maps: `open` is the shelter map's
-// lit share from overhead, `lit` the sun's shadow map's where thermalSunLit says the temperature takes it.
+// lit share from overhead, `lit` the sun's shadow map's where thermalSunLit says the temperature takes it; `point` is
+// the hit and `distance` its distance along the ray, which a ground structure is drawn at; `ground`, when given, is
+// that structure already worked out for the hit (groundMany).
 float thermalRadiance(const TileJob& job, const float dir[3], const HitSurface& surface, const float normal[3], const float base[3],
-					  const TinyRender::Vec2f& uv, const float duvdx[2], const float duvdy[2], float open, float lit)
+					  const TinyRender::Vec2f& uv, const float duvdx[2], const float duvdy[2], float open, float lit, const float point[3],
+					  float distance, const float* ground = 0)
 {
 	const SwarmRaycastShading& shading = *job.m_shading;
 	const int upAxis = shading.m_glint.m_upAxis;
@@ -4130,11 +4192,15 @@ float thermalRadiance(const TileJob& job, const float dir[3], const HitSurface& 
 		if (wide)
 			temperature += fine;
 		const float nDotL = dot3(normal, shading.m_lightDir);
+		float sunDrive = 0.0f;
 		if (shading.m_lightDir[upAxis] > 0.0f && nDotL > 0.0f)
 		{
 			const float sun = (0.2126f * shading.m_lightColor[0] + 0.7152f * shading.m_lightColor[1]) + 0.0722f * shading.m_lightColor[2];
 			temperature += thermal.m_passiveSun * sun * (1.0f - albedo) * nDotL * lit;
+			sunDrive = sun * nDotL * lit;
 		}
+		if (thermal.m_groundAmplitude > 0.0f)
+			temperature += SwarmGround::heat(thermal, ground ? *ground : groundAt(job, thermal, dir, normal, point, distance), sunDrive);
 	}
 
 	const float emissivity = thermal.m_emissivity >= 0.0f ? thermal.m_emissivity : (surface.m_glass ? kThermalGlassEmissivity : kThermalEmissivity);
@@ -4161,7 +4227,7 @@ float thermalRadiance(const TileJob& job, const float dir[3], const HitSurface& 
 // In-band radiance leaving a hit towards the camera: the surface's emission at its temperature, plus the sky or the
 // surroundings its emissivity leaves it to reflect, mirrored about its normal when it is glossy.
 float thermalHit(const TileJob& job, const float dir[3], const HitSurface& surface, const RTCHit& hit, const float faceNormal[3],
-				 const float point[3], const float duvdx[2], const float duvdy[2])
+				 const float point[3], const float duvdx[2], const float duvdy[2], float distance)
 {
 	float normal[3], base[3];
 	TinyRender::Vec2f uv(0.0f, 0.0f);
@@ -4170,7 +4236,7 @@ float thermalHit(const TileJob& job, const float dir[3], const HitSurface& surfa
 	up[job.m_shading->m_glint.m_upAxis] = 1.0f;
 	const float open = job.m_shelterMap ? shadowMapLit(*job.m_shelterMap, point, up) : 1.0f;
 	const float lit = job.m_shadowMap && thermalSunLit(*job.m_shading, surface, normal) ? shadowMapLit(*job.m_shadowMap, point, normal) : 1.0f;
-	return thermalRadiance(job, dir, surface, normal, base, uv, duvdx, duvdy, open, lit);
+	return thermalRadiance(job, dir, surface, normal, base, uv, duvdx, duvdy, open, lit, point, distance);
 }
 
 // The tile's thermal hits shaded together: their footprints, textures and both shadow maps read eight at a time, then
@@ -4232,12 +4298,16 @@ void finishTileThermal(const TileJob& job, const CameraSetup& setup, ShadeWait* 
 		shadowLitMany(maps, sunPoints, sunNormals, numSunny, sunLit);
 	for (int n = 0; n < numSunny; n++)
 		lit[sunny[n]] = sunLit[n];
+	float ground[kTileSize * kTileSize];
+	bool hasGround[kTileSize * kTileSize];
+	groundMany(job, shades, normals, points, numShades, ground, hasGround);
 	for (int i = 0; i < numShades; i++)
 	{
 		const ShadeWait& wait = shades[i];
 		float base[3];
 		surfaceTint(*wait.m_surface, texels[i], base);
-		*radianceOut[i] = thermalRadiance(job, wait.m_dir, *wait.m_surface, normals[i], base, uvs[i], wait.m_duvdx, wait.m_duvdy, open[i], lit[i]);
+		*radianceOut[i] = thermalRadiance(job, wait.m_dir, *wait.m_surface, normals[i], base, uvs[i], wait.m_duvdx, wait.m_duvdy, open[i], lit[i],
+										  points[i], wait.m_distance, hasGround[i] ? &ground[i] : 0);
 	}
 }
 
@@ -4744,7 +4814,7 @@ bool traceRay(const TileJob& job, const CameraSetup& setup, double ndcX, double 
 						woundNormal, false);
 			return true;
 		}
-		float radiance = thermalHit(job, dir, surface, rayhit.hit, faceNormal, point, duvdx, duvdy);
+		float radiance = thermalHit(job, dir, surface, rayhit.hit, faceNormal, point, duvdx, duvdy, t);
 		bool averaged = false;
 		const float coverage = job.m_pixelSpread > 0.0f && surface.m_hasAlpha ? veilCoverage(surface, rayhit.hit, duvdx, duvdy, &averaged) : 1.0f;
 		if (averaged && coverage < 0.97f)
@@ -4777,7 +4847,7 @@ bool traceRay(const TileJob& job, const CameraSetup& setup, double ndcX, double 
 				footprintAt(setup, rawDir, back, backWound, next.hit, duv2x, duv2y);
 				const float t2 = next.ray.tfar;
 				const float point2[3] = {cam.m_origin[0] + dir[0] * t2, cam.m_origin[1] + dir[1] * t2, cam.m_origin[2] + dir[2] * t2};
-				behind = thermalHit(job, dir, back, next.hit, backFace, point2, duv2x, duv2y);
+				behind = thermalHit(job, dir, back, next.hit, backFace, point2, duv2x, duv2y, t2);
 				if (shading->m_veilMap && coverage < kVeilMapCoverage)
 					out.m_mapSegmentation = backSegmentation;
 			}

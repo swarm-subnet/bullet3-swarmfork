@@ -98,10 +98,27 @@ struct TinyRenderThermal
 	float m_passiveReference;
 	float m_passiveFootprint;
 	float m_passiveSun;
+	// Ground structure on a passive surface (SwarmGround.h): degrees of its root mean square in a full sun, zero for
+	// none; the share left with no direct sun (shade, cloud, night); the amplitude kept from octave to octave; the
+	// finest size in metres; the rows' spacing in metres and their across axis; the seed; and what
+	// SwarmGround::prepare works out from these.
+	float m_groundAmplitude;
+	float m_groundShade;
+	float m_groundPersistence;
+	float m_groundFinest;
+	float m_groundRowSpacing;
+	float m_groundAcross[2];
+	unsigned int m_groundSeed;
+	int m_groundOctaves;
+	float m_groundNorm;
+	float m_groundPatchShare;
+	float m_groundRowShare;
 
 	TinyRenderThermal()
-		: m_hasTemperature(false), m_temperature(0.f), m_emissivity(-1.f), m_heatTexels(0), m_heatWidth(0), m_heatHeight(0), m_heatLow(0.f), m_heatHigh(0.f), m_passiveDetail(25.f), m_passiveReference(-1.f), m_passiveFootprint(0.f), m_passiveSun(22.f)
+		: m_hasTemperature(false), m_temperature(0.f), m_emissivity(-1.f), m_heatTexels(0), m_heatWidth(0), m_heatHeight(0), m_heatLow(0.f), m_heatHigh(0.f), m_passiveDetail(25.f), m_passiveReference(-1.f), m_passiveFootprint(0.f), m_passiveSun(22.f), m_groundAmplitude(0.f), m_groundShade(0.f), m_groundPersistence(0.f), m_groundFinest(1.f), m_groundRowSpacing(1.f), m_groundSeed(0), m_groundOctaves(0), m_groundNorm(0.f), m_groundPatchShare(1.f), m_groundRowShare(0.f)
 	{
+		m_groundAcross[0] = 0.f;
+		m_groundAcross[1] = 1.f;
 	}
 };
 

@@ -452,6 +452,7 @@ struct UpdateVisualShapeDataArgs
 	int m_heatTextureUniqueId;
 	double m_heatRange[2];
 	double m_thermalPassive[4];
+	double m_thermalGround[8];
 };
 
 struct LoadTextureArgs

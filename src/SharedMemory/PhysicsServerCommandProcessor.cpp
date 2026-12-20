@@ -14802,9 +14802,13 @@ bool PhysicsServerCommandProcessor::processUpdateVisualShapeCommand(const struct
 		if (thermal.m_thermalFields & THERMAL_FIELD_PASSIVE)
 			for (int i = 0; i < 4; i++)
 				passive[i] = (float)thermal.m_thermalPassive[i];
+		float ground[8] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+		if (thermal.m_thermalFields & THERMAL_FIELD_GROUND)
+			for (int i = 0; i < 8; i++)
+				ground[i] = (float)thermal.m_thermalGround[i];
 		m_data->m_pluginManager.getRenderInterface()->changeThermal(thermal.m_bodyUniqueId, thermal.m_jointIndex, thermal.m_shapeIndex,
 																	 thermal.m_thermalFields, (float)thermal.m_temperature, (float)thermal.m_emissivity,
-																	 heatTexture, (float)thermal.m_heatRange[0], (float)thermal.m_heatRange[1], passive);
+																	 heatTexture, (float)thermal.m_heatRange[0], (float)thermal.m_heatRange[1], passive, ground);
 	}
 
 	{
