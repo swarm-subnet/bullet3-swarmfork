@@ -30,6 +30,20 @@ def ground_spread(scene: Scene, rgb: np.ndarray, depth: np.ndarray, seg: np.ndar
   return float(rgb[..., 0][mask].astype(float).std())
 
 
+class ShortSequence(object):
+  """A sequence that reports eight elements and yields seven."""
+
+  def __len__(self) -> int:
+    """Says eight."""
+    return 8
+
+  def __getitem__(self, index: int) -> float:
+    """Gives seven numbers, then ends."""
+    if index >= 7:
+      raise IndexError(index)
+    return float(GRASS[index])
+
+
 @unittest.skipUnless(RAYCAST and THERMAL and GROUND, "wheel without the thermal ground structure")
 class TestThermalGround(unittest.TestCase):
   """A grey ground 40 m across, seen close from above, with a hot and a cold box pinning the frame's range."""
@@ -126,6 +140,16 @@ class TestThermalGround(unittest.TestCase):
     self.assertFalse(np.array_equal(first, other))
     self.assertAlmostEqual(self.spread(SUN_45), first_spread, delta=0.35 * first_spread)
 
+  def test_every_seed_up_to_the_largest_is_its_own_pattern(self) -> None:
+    """Neighbouring seeds near the top of the accepted range, where a float's whole numbers end, draw different
+    patterns, and the largest accepted seed draws one."""
+    frames = []
+    for seed in (16777213, 16777214, 16777215):
+      p.changeVisualShape(self.scene.ground, -1, thermalGround=GRASS[:7] + [seed])
+      frames.append(self.scene.render(eye=CLOSE, sun=SUN_45)[0])
+    self.assertFalse(np.array_equal(frames[0], frames[1]))
+    self.assertFalse(np.array_equal(frames[1], frames[2]))
+
   def test_colour_frames_ignore_the_structure(self) -> None:
     """A colour frame is byte-identical before and after a ground structure is set."""
     before = self.scene.render(flags=COLOUR, sun=SUN_45, eye=CLOSE)[0]
@@ -134,14 +158,16 @@ class TestThermalGround(unittest.TestCase):
 
   def test_numbers_that_are_refused_fail_and_change_nothing(self) -> None:
     """Refused numbers fail the call and leave the frame as it was: anything not finite, each number outside its
-    range, a fractional seed, an element that is not a number, or a list that is not eight long."""
+    range, a seed past 2^24 - 1 or fractional, an element that is not a number, a list that is not eight long, or a
+    sequence that says it holds eight numbers and yields fewer."""
     before = self.scene.render(eye=CLOSE, sun=SUN_45)[0]
     nan = float("nan")
     refused = (
       [nan] + GRASS[1:], GRASS[:6] + [float("inf"), 7], [-1.0] + GRASS[1:], [51.0] + GRASS[1:],
       GRASS[:1] + [1.5] + GRASS[2:], GRASS[:2] + [2.5] + GRASS[3:], GRASS[:3] + [0.001] + GRASS[4:],
       GRASS[:3] + [2.0] + GRASS[4:], GRASS[:4] + [1.5] + GRASS[5:], GRASS[:5] + [0.01] + GRASS[6:],
-      GRASS[:7] + [-1], GRASS[:7] + [2.0 ** 32], GRASS[:7] + [7.5], GRASS[:7] + ["seven"], GRASS[:7], 3.0,
+      GRASS[:7] + [-1], GRASS[:7] + [2 ** 24], GRASS[:7] + [2.0 ** 32], GRASS[:7] + [7.5], GRASS[:7] + ["seven"],
+      GRASS[:7], 3.0, ShortSequence(),
     )
     for bad in refused:
       with self.subTest(bad=repr(bad)):

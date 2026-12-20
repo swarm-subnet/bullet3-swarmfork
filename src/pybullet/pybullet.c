@@ -308,32 +308,35 @@ static int pybullet_internalSetVector4d(PyObject* obVec, double vector[4])
 	return 0;
 }
 
-// Reads a sequence of exactly eight numbers into vector; 0 when it is not one. As with the four-number reader, an element
-// that is not a number leaves its error set.
+// Reads exactly eight numbers into vector from an immutable copy of the sequence, so neither a sequence whose reported
+// length differs from what it yields nor a list changed while its numbers are read can be misread; 0 with an error set
+// when it is not eight numbers.
 static int pybullet_internalSetVector8d(PyObject* obVec, double vector[8])
 {
-	int i, len;
-	PyObject* seq;
+	int i;
+	PyObject* items;
 	if (obVec == NULL)
 		return 0;
-
-	seq = PySequence_Fast(obVec, "expected a sequence");
-	if (seq)
+	items = PySequence_Tuple(obVec);
+	if (!items)
+		return 0;
+	if (PyTuple_GET_SIZE(items) != 8)
 	{
-		len = PySequence_Size(obVec);
-		if (len == 8)
-		{
-			for (i = 0; i < len; i++)
-			{
-				vector[i] = pybullet_internalGetFloatFromSequence(seq, i);
-			}
-			Py_DECREF(seq);
-			return 1;
-		}
-		Py_DECREF(seq);
+		Py_DECREF(items);
+		PyErr_SetString(PyExc_ValueError, "expected eight numbers");
+		return 0;
 	}
-	PyErr_Clear();
-	return 0;
+	for (i = 0; i < 8; i++)
+	{
+		vector[i] = PyFloat_AsDouble(PyTuple_GET_ITEM(items, i));
+		if (vector[i] == -1.0 && PyErr_Occurred())
+		{
+			Py_DECREF(items);
+			return 0;
+		}
+	}
+	Py_DECREF(items);
+	return 1;
 }
 
 static int pybullet_internalGetVector3FromSequence(PyObject* seq, int index, double vec[3])
@@ -8070,17 +8073,18 @@ static PyObject* pybullet_changeVisualShape(PyObject* self, PyObject* args, PyOb
 	{
 		// Each number in its own range, so no pixel of the body can be given a non-finite or runaway temperature.
 		static const double low[8] = {0.0, 0.0, 0.0, 0.005, 0.0, 0.05, -1.0e6, 0.0};
-		static const double high[8] = {50.0, 1.0, 2.0, 1.0, 1.0, 50.0, 1.0e6, 4294967295.0};
+		// The seed travels as a float to the renderer, which holds every whole number up to 2^24 exactly.
+		static const double high[8] = {50.0, 1.0, 2.0, 1.0, 1.0, 50.0, 1.0e6, 16777215.0};
 		int k;
 		for (k = 0; k < 8; k++)
 		{
 			if (!(thermalGround[k] - thermalGround[k] == 0.0) || thermalGround[k] < low[k] || thermalGround[k] > high[k])
 			{
-				PyErr_SetString(SpamError, "thermalGround takes an amplitude from 0 to 50 degrees, a shade share from 0 to 1, a persistence from 0 to 2, a finest size from 0.005 to 1 m, a row share from 0 to 1, a spacing from 0.05 to 50 m, a finite direction and a seed from 0 to 2**32 - 1.");
+				PyErr_SetString(SpamError, "thermalGround takes an amplitude from 0 to 50 degrees, a shade share from 0 to 1, a persistence from 0 to 2, a finest size from 0.005 to 1 m, a row share from 0 to 1, a spacing from 0.05 to 50 m, a finite direction and a seed from 0 to 2**24 - 1.");
 				return NULL;
 			}
 		}
-		if (thermalGround[7] != (double)(unsigned int)thermalGround[7])
+		if (thermalGround[7] != (double)(int)thermalGround[7])
 		{
 			PyErr_SetString(SpamError, "thermalGround's seed is a whole number.");
 			return NULL;

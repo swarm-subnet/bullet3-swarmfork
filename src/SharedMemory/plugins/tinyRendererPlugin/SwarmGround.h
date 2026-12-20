@@ -233,8 +233,15 @@ inline Lanes8 stripe8(Lanes8 u)
 	return t * (1.5f - 0.5f * t * t);
 }
 
-// structure for eight points of one surface at once, each lane the scalar one's steps in the same order, so every
-// lane gives the scalar answer bit for bit; the octaves stop once no lane keeps any of one.
+// Each lane of `then` where `keep` is set, else of `otherwise`.
+inline Lanes8 select8(Ints8 keep, Lanes8 then, Lanes8 otherwise)
+{
+	return (Lanes8)(((Ints8)then & keep) | ((Ints8)otherwise & ~keep));
+}
+
+// structure for eight points of one surface at once, each lane the scalar one's steps in the same order: a lane adds an
+// octave or the rows only where it keeps some of them, as the scalar one skips them, so every lane gives the scalar
+// answer bit for bit, signed zeros included; the octaves stop once no lane keeps any of one.
 inline Lanes8 structure8(const TinyRenderThermal& thermal, Lanes8 x, Lanes8 y, Lanes8 width)
 {
 	Lanes8 sum = {0, 0, 0, 0, 0, 0, 0, 0}, px = x, py = y;
@@ -248,7 +255,7 @@ inline Lanes8 structure8(const TinyRenderThermal& thermal, Lanes8 x, Lanes8 y, L
 			none = none && !any[l];
 		if (none)
 			break;
-		sum += weight * share * value8(thermal.m_groundSeed + 0x9e3779b9u * (unsigned int)k, px / cell, py / cell);
+		sum = select8(any, sum + weight * share * value8(thermal.m_groundSeed + 0x9e3779b9u * (unsigned int)k, px / cell, py / cell), sum);
 		const Lanes8 turned = px * kTurnCos - py * kTurnSin;
 		py = px * kTurnSin + py * kTurnCos;
 		px = turned;
@@ -263,7 +270,7 @@ inline Lanes8 structure8(const TinyRenderThermal& thermal, Lanes8 x, Lanes8 y, L
 		const Lanes8 share = kept8(spacing, width);
 		const Lanes8 wander = kRowWander * value8(thermal.m_groundSeed ^ 0x5bd1e995u, x / reach, y / reach);
 		const Lanes8 u = (x * thermal.m_groundAcross[0] + y * thermal.m_groundAcross[1]) / spacing + wander;
-		out += thermal.m_groundRowShare * share * stripe8(u) * (1.0f / kRowRms);
+		out = select8((Ints8)(share > 0.0f), out + thermal.m_groundRowShare * share * stripe8(u) * (1.0f / kRowRms), out);
 	}
 	return out;
 }
